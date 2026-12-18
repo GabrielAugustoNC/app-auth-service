@@ -1,78 +1,79 @@
-# auth-service
+# 🔐 Auth Service
 
-> JWT authentication service with refresh token rotation, built from scratch without any auth library.
-
-Implements the full authentication flow — registration, login, token refresh and logout — using only Express, `jsonwebtoken` and `bcryptjs`. No Passport, no Auth0, no magic. The goal is to show how each piece works: password hashing, access/refresh token separation, rotation on every refresh, and revocation stored server-side.
+> JWT authentication service with refresh token rotation, built from scratch without any auth library — with the support of **Claude AI (Anthropic)**.
 
 ---
 
-## Why this stack
+## About
 
-| Concern | Choice | Reason |
-|---|---|---|
-| Runtime | Node.js 20 + TypeScript | Familiar async model; strict types prevent subtle token bugs |
-| Framework | Express | Minimal surface, easy to follow the request lifecycle |
-| Database | PostgreSQL 16 | Relational integrity for user/token relationships; `CASCADE` deletes on user removal |
-| Password hashing | bcrypt (12 rounds) | Industry standard; cost factor configurable |
-| Tokens | JWT (RS256-compatible interface, HS256 by default) | Stateless access tokens; stateful refresh tokens for revocation |
-| Validation | Zod | Schema-based input validation with typed output |
-| Container | Docker Compose | Starts PostgreSQL and the API together |
+**Auth Service** was built as a deliberate exercise: implement the full authentication flow — registration, login, token refresh and logout — using only Express, `jsonwebtoken` and `bcryptjs`, with no Passport, no Auth0 and no magic underneath.
+
+The goal was to understand exactly how each piece works: why passwords need bcrypt, why access tokens should be short-lived, why refresh tokens must be stored server-side to be revocable, and how rotation detects token theft.
 
 ---
 
-## Token design
+## Tech Stack
+
+| Layer | Stack |
+|---|---|
+| Runtime | Node.js 20 · TypeScript |
+| Framework | Express |
+| Database | PostgreSQL 16 |
+| Auth | JWT (HS256) — access + refresh tokens |
+| Password | bcrypt · 12 rounds |
+| Validation | Zod |
+| Container | Docker Compose |
+
+---
+
+## Features
+
+- 📝 Register with email and password
+- 🔑 Login — returns an access token (15 min) + refresh token (7 days)
+- 🔄 Refresh token rotation — every refresh issues a new pair and revokes the old one
+- 🚪 Logout — revoke a specific refresh token
+- 🚫 Logout all — revoke every active session for the current user
+- 👤 `/auth/me` — protected route returning the current user's info
+- 🛡️ Refresh tokens stored as SHA-256 hashes — raw tokens never persisted
+
+---
+
+## Architecture
 
 ```
-Login / Register
+POST /auth/login
   │
-  ├── access token  (JWT, 15 min)   → returned to client, used on every request
-  │                                   stateless — validated by signature only
-  │
-  └── refresh token (JWT, 7 days)   → stored hashed (SHA-256) in the database
-                                      used only to issue a new token pair
+  ├── Zod validation
+  ├── bcrypt.compare(password, hash)
+  ├── signAccessToken()   → JWT, 15 min, stateless
+  └── signRefreshToken()  → JWT, 7 days, stored hashed in PostgreSQL
 
-Refresh flow
-  ├── verify JWT signature
-  ├── look up token hash in DB
-  ├── check not revoked, not expired
-  ├── revoke old token (UPDATE revoked_at)
-  └── issue new access + refresh token pair  ← rotation
+POST /auth/refresh
+  ├── verifyRefreshToken()   → JWT signature check (cheap, no DB)
+  ├── findRefreshToken()     → look up SHA-256 hash in DB
+  ├── check: not revoked, not expired
+  ├── revokeRefreshToken()   → UPDATE revoked_at = NOW()
+  └── issue new access + refresh pair  ← rotation
 ```
 
-Reusing a revoked refresh token returns `401`. This detects token theft: if a legitimate client's token was stolen and rotated by an attacker, the next legitimate use will fail and the user can be forced to re-login.
+If a legitimate client's token was stolen and rotated by an attacker, the next legitimate use of the original token will fail — signaling a breach without exposing any sensitive data.
 
 ---
 
-## Project structure
+## Built with AI Support
 
-```
-auth-service/
-├── src/
-│   ├── server.ts                    # Express app, migrations on startup
-│   ├── routes/auth.ts               # route definitions
-│   ├── controllers/authController.ts  # request parsing, HTTP responses
-│   ├── services/authService.ts      # business logic: hash, sign, rotate
-│   ├── repositories/
-│   │   ├── userRepository.ts        # user CRUD
-│   │   └── tokenRepository.ts       # token store/find/revoke (SHA-256 hash)
-│   ├── middleware/authenticate.ts   # Bearer token verification middleware
-│   └── utils/
-│       ├── db.ts                    # pg Pool singleton + inline migrations
-│       └── jwt.ts                   # sign/verify helpers
-├── .env.example
-├── docker-compose.yml
-└── Dockerfile
-```
+This project was built with **Claude Code** by [Anthropic](https://anthropic.com) as a study object. Claude acted as:
+
+- 🏗️ **Architect** — defining the layered structure (controller → service → repository) and token design
+- ⚡ **Pair programmer** — generating bcrypt, JWT, Zod and PostgreSQL code
+- 🐛 **Debugger** — diagnosing token expiry parsing, SHA-256 mismatch and Express type issues
 
 ---
 
-## Running locally
-
-**Requirements:** Docker and Docker Compose.
+## Getting Started
 
 ```bash
-git clone https://github.com/GabrielAugustoNC/auth-service.git
-cd auth-service
+# Start everything
 docker compose up --build
 ```
 
@@ -84,81 +85,65 @@ API available at `http://localhost:3000`.
 docker compose up postgres -d
 
 cp .env.example .env
-# Edit .env — set strong secrets for JWT_ACCESS_SECRET and JWT_REFRESH_SECRET
+# Set strong secrets for JWT_ACCESS_SECRET and JWT_REFRESH_SECRET
 
-npm install
-npm run dev
+npm install && npm run dev
 ```
 
 ---
 
-## API reference
+## Project Structure
 
-| Method | Route | Auth required | Description |
+```
+auth-service/
+└── src/
+    ├── server.ts                      # Express app + migrations on startup
+    ├── routes/auth.ts                 # route definitions
+    ├── controllers/authController.ts  # request parsing, HTTP responses
+    ├── services/authService.ts        # business logic: hash, sign, rotate
+    ├── repositories/
+    │   ├── userRepository.ts          # user CRUD
+    │   └── tokenRepository.ts        # token store/find/revoke (SHA-256)
+    ├── middleware/authenticate.ts     # Bearer token verification
+    └── utils/
+        ├── db.ts                      # pg Pool singleton + inline migrations
+        └── jwt.ts                     # sign/verify helpers
+```
+
+---
+
+## API Reference
+
+| Method | Route | Auth | Description |
 |---|---|---|---|
 | `POST` | `/auth/register` | — | Create account, returns token pair |
 | `POST` | `/auth/login` | — | Login, returns token pair |
-| `POST` | `/auth/refresh` | — | Rotate refresh token, returns new pair |
-| `POST` | `/auth/logout` | — | Revoke a specific refresh token |
-| `POST` | `/auth/logout-all` | Bearer | Revoke all tokens for the current user |
-| `GET` | `/auth/me` | Bearer | Return current user id and email |
+| `POST` | `/auth/refresh` | — | Rotate refresh token |
+| `POST` | `/auth/logout` | — | Revoke a refresh token |
+| `POST` | `/auth/logout-all` | Bearer | Revoke all sessions |
+| `GET` | `/auth/me` | Bearer | Current user info |
 | `GET` | `/health` | — | Health check |
 
-### Register
+```bash
+# Register
+curl -X POST http://localhost:3000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "user@example.com", "password": "mypassword123"}'
 
-```
-POST /auth/register
-Content-Type: application/json
-
-{ "email": "user@example.com", "password": "mypassword123" }
-```
-
-**Response `201`:**
-
-```json
-{
-  "user": { "id": "uuid", "email": "user@example.com" },
-  "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
-  "refreshToken": "eyJhbGciOiJIUzI1NiJ9..."
-}
-```
-
-### Refresh token rotation
-
-```
-POST /auth/refresh
-Content-Type: application/json
-
-{ "refreshToken": "eyJhbGciOiJIUzI1NiJ9..." }
-```
-
-**Response `200`:**
-
-```json
-{
-  "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
-  "refreshToken": "eyJhbGciOiJIUzI1NiJ9..."
-}
-```
-
-The old refresh token is immediately revoked. Sending it again returns `401`.
-
-### Protected endpoints
-
-```
-GET /auth/me
-Authorization: Bearer <accessToken>
+# Use the access token
+curl http://localhost:3000/auth/me \
+  -H "Authorization: Bearer <accessToken>"
 ```
 
 ---
 
-## Environment variables
+## Environment Variables
 
 | Variable | Description | Default |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL connection string | — |
-| `JWT_ACCESS_SECRET` | Secret for signing access tokens (min 32 chars) | — |
-| `JWT_REFRESH_SECRET` | Secret for signing refresh tokens (min 32 chars) | — |
+| `JWT_ACCESS_SECRET` | Signing secret for access tokens | — |
+| `JWT_REFRESH_SECRET` | Signing secret for refresh tokens | — |
 | `JWT_ACCESS_EXPIRES_IN` | Access token TTL | `15m` |
 | `JWT_REFRESH_EXPIRES_IN` | Refresh token TTL | `7d` |
 | `PORT` | HTTP port | `3000` |
